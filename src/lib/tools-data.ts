@@ -1,4 +1,4 @@
-import { MAX_OFFICE_MB, type Locale } from "./site";
+import { MAX_OFFICE_MB, SITE_NAME, type Locale } from "./site";
 
 export type ToolSlug =
   | "merge-pdf"
@@ -56,7 +56,7 @@ export const TOOLS: ToolConfig[] = [
         ],
         whyTitle: "Why local browser merging matters",
         whyBody:
-          "Traditional online PDF combiners upload contracts and statements to remote servers. SwiftPDF runs pdf-lib inside your browser memory so files never leave your computer.",
+          `Traditional online PDF combiners upload contracts and statements to remote servers. ${SITE_NAME} runs pdf-lib inside your browser memory so files never leave your computer.`,
         faqs: [
           {
             q: "Are my PDF files uploaded to any server?",
@@ -82,7 +82,7 @@ export const TOOLS: ToolConfig[] = [
         ],
         whyTitle: "为什么优先选择浏览器本地合并？",
         whyBody:
-          "合并合同、对账单、报销发票时，将文件传到陌生云端存在隐私风险。SwiftPDF 直接在浏览器内存中完成拼接，文件全程不离开设备，且免去上传等待。",
+          `合并合同、对账单、报销发票时，将文件传到陌生云端存在隐私风险。${SITE_NAME} 直接在浏览器内存中完成拼接，文件全程不离开设备，且免去上传等待。`,
         faqs: [
           {
             q: "我的 PDF 文件会上传到服务器吗？",
