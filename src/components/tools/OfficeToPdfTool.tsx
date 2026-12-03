@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { AlertCircle, Download, FileUp, Loader2, Server } from "lucide-react";
 import {
   ALLOWED_OFFICE_EXTENSIONS,
+  formatApiError,
   formatDailyQuotaNote,
   Locale,
   MAX_OFFICE_MB,
@@ -89,17 +90,24 @@ export function OfficeToPdfTool({ locale }: { locale: Locale }) {
 
       if (!res.ok) {
         if (res.status === 413) {
-          setError(
-            isZh
-              ? `文件超出服务器允许的请求体积上限（${maxOfficeMb} MB）。`
-              : `File exceeds the server payload limit (${maxOfficeMb} MB).`
-          );
+          setError(formatApiError(locale, "PAYLOAD_TOO_LARGE", { maxOfficeMb, status: 413 }));
           return;
         }
-        const data = await res.json().catch(() => ({}));
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          message?: string;
+          limit?: number;
+          maxMb?: number;
+          reasonCode?: string;
+        };
         setError(
-          data.message ||
-            (isZh ? "转换失败，请检查后端配置或稍后重试。" : "Conversion failed. Please try again.")
+          formatApiError(locale, data.error, {
+            dailyLimit: typeof data.limit === "number" ? data.limit : dailyLimit,
+            maxOfficeMb: typeof data.maxMb === "number" ? data.maxMb : maxOfficeMb,
+            reasonCode: data.reasonCode,
+            status: res.status,
+            fallbackMessage: data.message,
+          })
         );
         return;
       }

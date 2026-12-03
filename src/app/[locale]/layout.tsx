@@ -1,4 +1,3 @@
-import Script from "next/script";
 import { notFound } from "next/navigation";
 import { isValidLocale, LOCALES } from "@/lib/i18n";
 import { Navbar } from "@/components/Navbar";
@@ -21,19 +20,20 @@ export default async function LocaleLayout({
     notFound();
   }
 
-  const adsenseScriptSrc = process.env.NEXT_PUBLIC_ADSENSE_SCRIPT_URL;
+  const adsenseClientId = process.env.NEXT_PUBLIC_ADSENSE_CLIENT_ID?.trim();
+  const adsenseScriptSrc =
+    process.env.NEXT_PUBLIC_ADSENSE_SCRIPT_URL?.trim() ||
+    (adsenseClientId
+      ? `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(adsenseClientId)}`
+      : "");
 
   return (
-    <html lang={locale}>
+    <html lang={locale === "zh" ? "zh-CN" : "en"}>
+      <head>
+        {adsenseClientId ? <meta name="google-adsense-account" content={adsenseClientId} /> : null}
+        {adsenseScriptSrc ? <script async src={adsenseScriptSrc} crossOrigin="anonymous" /> : null}
+      </head>
       <body className="flex min-h-screen flex-col bg-slate-50 text-slate-900 antialiased">
-        {adsenseScriptSrc ? (
-          <Script
-            async
-            src={adsenseScriptSrc}
-            crossOrigin="anonymous"
-            strategy="afterInteractive"
-          />
-        ) : null}
         <Navbar locale={locale} />
         <main className="flex-1">{children}</main>
         <Footer locale={locale} />

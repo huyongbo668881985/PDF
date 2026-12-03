@@ -4,6 +4,7 @@ import {
   getClientIp,
   getGotenbergConfig,
   peekDailyQuotaAsync,
+  readBodyWithLimit,
   refundDailyQuotaAsync,
 } from "@/lib/security";
 import { ALLOWED_OFFICE_EXTENSIONS, MAX_OFFICE_BYTES, MAX_OFFICE_MB } from "@/lib/site";
@@ -41,16 +42,39 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error: "DAILY_QUOTA_EXCEEDED",
+        limit: precheck.limit,
         message: `Daily free limit (${precheck.limit} conversions/day) reached. Try again tomorrow.`,
       },
       { status: 429 }
     );
   }
 
+  const contentType = req.headers.get("content-type") || "";
+  if (!contentType.toLowerCase().includes("multipart/form-data")) {
+    return NextResponse.json(
+      { error: "INVALID_CONTENT_TYPE", message: "Content-Type must be multipart/form-data." },
+      { status: 400 }
+    );
+  }
+
   let quotaConsumed = false;
 
   try {
-    const incomingForm = await req.formData();
+    const bodyRead = await readBodyWithLimit(req, MAX_OFFICE_BYTES + 1024 * 1024);
+    if (!bodyRead.ok) {
+      return NextResponse.json(
+        {
+          error: "PAYLOAD_TOO_LARGE",
+          maxMb: MAX_OFFICE_MB,
+          message: `File exceeds the server payload limit (${MAX_OFFICE_MB} MB).`,
+        },
+        { status: 413 }
+      );
+    }
+
+    const incomingForm = await new Response(new Blob([bodyRead.bytes.buffer as ArrayBuffer]), {
+      headers: { "content-type": contentType },
+    }).formData();
     const file = incomingForm.get("file");
 
     if (!(file instanceof File)) {
@@ -64,6 +88,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error: "INVALID_FILE_SIZE",
+          maxMb: MAX_OFFICE_MB,
           message: `File size must be between 1 byte and ${MAX_OFFICE_MB} MB.`,
         },
         { status: 400 }
@@ -85,6 +110,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error: "DAILY_QUOTA_EXCEEDED",
+          limit: quota.limit,
           message: `Daily free limit (${quota.limit} conversions/day) reached. Try again tomorrow.`,
         },
         { status: 429 }

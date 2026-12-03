@@ -4,6 +4,7 @@ import {
   getClientIp,
   getGotenbergConfig,
   peekDailyQuotaAsync,
+  readBodyWithLimit,
   refundDailyQuotaAsync,
   validatePublicUrlWithDns,
 } from "@/lib/security";
@@ -38,15 +39,24 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         error: "DAILY_QUOTA_EXCEEDED",
+        limit: precheck.limit,
         message: `Daily free limit (${precheck.limit} conversions/day) reached. Try again tomorrow.`,
       },
       { status: 429 }
     );
   }
 
+  const bodyRead = await readBodyWithLimit(req, 2 * 1024 * 1024);
+  if (!bodyRead.ok) {
+    return NextResponse.json(
+      { error: "PAYLOAD_TOO_LARGE", message: "Request payload too large." },
+      { status: 413 }
+    );
+  }
+
   let body: HtmlConvertPayload;
   try {
-    body = (await req.json()) as HtmlConvertPayload;
+    body = JSON.parse(new TextDecoder().decode(bodyRead.bytes)) as HtmlConvertPayload;
   } catch {
     return NextResponse.json(
       { error: "INVALID_JSON", message: "Request body must be valid JSON." },
@@ -83,7 +93,10 @@ export async function POST(req: NextRequest) {
         typeof body.targetUrl === "string" ? body.targetUrl : ""
       );
       if (!check.ok) {
-        return NextResponse.json({ error: "INVALID_URL", message: check.reason }, { status: 400 });
+        return NextResponse.json(
+          { error: "INVALID_URL", reasonCode: check.reasonCode, message: check.reason },
+          { status: 400 }
+        );
       }
       outboundForm.append("url", check.url.toString());
     } else {
@@ -104,6 +117,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error: "DAILY_QUOTA_EXCEEDED",
+          limit: quota.limit,
           message: `Daily free limit (${quota.limit} conversions/day) reached. Try again tomorrow.`,
         },
         { status: 429 }

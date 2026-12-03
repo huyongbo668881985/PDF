@@ -79,6 +79,7 @@ export function middleware(req: NextRequest) {
     pathname.startsWith("/_next") ||
     pathname === "/sitemap.xml" ||
     pathname === "/robots.txt" ||
+    pathname === "/ads.txt" ||
     pathname === "/favicon.ico" ||
     STATIC_EXT_REGEX.test(pathname)
   ) {
@@ -104,5 +105,5 @@ export function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt).*)"],
+  matcher: ["/((?!api|_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|ads.txt).*)"],
 };

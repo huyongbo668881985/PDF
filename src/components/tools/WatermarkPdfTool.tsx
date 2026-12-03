@@ -121,7 +121,11 @@ export function WatermarkPdfTool({ locale }: { locale: Locale }) {
         }
 
         if (rawText) {
-          const { width, height } = page.getSize();
+          const box = page.getCropBox();
+          const width = box.width;
+          const height = box.height;
+          const centerX = box.x + width / 2;
+          const centerY = box.y + height / 2;
           const effAngle = ((page.getRotation().angle % 360) + 360) % 360;
           const visW = effAngle === 90 || effAngle === 270 ? height : width;
           const visH = effAngle === 90 || effAngle === 270 ? width : height;
@@ -138,9 +142,9 @@ export function WatermarkPdfTool({ locale }: { locale: Locale }) {
             }
             const textHeight = vectorFont.heightAtSize(fontSize, { descender: false });
             const x =
-              width / 2 - (textWidth / 2) * Math.cos(theta) + (textHeight / 2) * Math.sin(theta);
+              centerX - (textWidth / 2) * Math.cos(theta) + (textHeight / 2) * Math.sin(theta);
             const y =
-              height / 2 - (textWidth / 2) * Math.sin(theta) - (textHeight / 2) * Math.cos(theta);
+              centerY - (textWidth / 2) * Math.sin(theta) - (textHeight / 2) * Math.cos(theta);
 
             page.drawText(rawText, {
               x,
@@ -154,8 +158,8 @@ export function WatermarkPdfTool({ locale }: { locale: Locale }) {
           } else if (unicodePng) {
             const drawW = Math.min(visW * 0.72, visH * 0.55 * unicodePng.aspectRatio);
             const drawH = drawW / unicodePng.aspectRatio;
-            const x = width / 2 - (drawW / 2) * Math.cos(theta) + (drawH / 2) * Math.sin(theta);
-            const y = height / 2 - (drawW / 2) * Math.sin(theta) - (drawH / 2) * Math.cos(theta);
+            const x = centerX - (drawW / 2) * Math.cos(theta) + (drawH / 2) * Math.sin(theta);
+            const y = centerY - (drawW / 2) * Math.sin(theta) - (drawH / 2) * Math.cos(theta);
 
             page.drawImage(unicodePng.img, {
               x,

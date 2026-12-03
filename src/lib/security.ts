@@ -27,26 +27,83 @@ export function getDailyServerConvertLimit(): number {
   return Math.max(0, Math.floor(parsed));
 }
 
+function extractIpFromHeader(req: NextRequest, headerName: string): string | null {
+  const raw = req.headers.get(headerName);
+  if (!raw) return null;
+  const parts = raw
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return null;
+  return headerName === "x-forwarded-for" ? parts[parts.length - 1] : parts[0];
+}
+
 export function getClientIp(req: NextRequest): string {
-  const vercelForwarded = req.headers.get("x-vercel-forwarded-for");
-  if (vercelForwarded) {
-    const first = vercelForwarded.split(",")[0]?.trim();
-    if (first) return first;
+  const trustedHeader = process.env.TRUSTED_IP_HEADER?.trim().toLowerCase();
+  if (trustedHeader) {
+    return extractIpFromHeader(req, trustedHeader) ?? "unknown";
   }
 
-  const cfIp = req.headers.get("cf-connecting-ip")?.trim();
-  if (cfIp) return cfIp;
-
-  const realIp = req.headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp;
-
-  const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
+  if (process.env.VERCEL === "1") {
+    return (
+      extractIpFromHeader(req, "x-vercel-forwarded-for") ??
+      extractIpFromHeader(req, "x-real-ip") ??
+      extractIpFromHeader(req, "x-forwarded-for") ??
+      "unknown"
+    );
   }
 
-  return "unknown";
+  return (
+    extractIpFromHeader(req, "x-real-ip") ??
+    extractIpFromHeader(req, "x-forwarded-for") ??
+    "unknown"
+  );
+}
+
+/**
+ * 流式读取请求体并严格限制最大字节数，避免超大请求体先被完整读入内存引发 OOM
+ */
+export async function readBodyWithLimit(
+  req: NextRequest,
+  maxBytes: number
+): Promise<{ ok: true; bytes: Uint8Array } | { ok: false }> {
+  const rawContentLength = req.headers.get("content-length");
+  if (rawContentLength !== null && rawContentLength.trim() !== "") {
+    const contentLength = Number(rawContentLength);
+    if (!Number.isFinite(contentLength) || contentLength < 0 || contentLength > maxBytes) {
+      return { ok: false };
+    }
+  }
+
+  const reader = req.body?.getReader();
+  if (!reader) {
+    return { ok: true, bytes: new Uint8Array(0) };
+  }
+
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value || value.byteLength === 0) continue;
+
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      return { ok: false };
+    }
+    chunks.push(value);
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return { ok: true, bytes: merged };
 }
 
 function pruneStaleQuotaEntries(today: string): void {
@@ -399,34 +456,59 @@ export function isPrivateOrReservedIp(rawIp: string): boolean {
 
 const BLOCKED_HOSTNAME_SUFFIXES = [".localhost", ".local", ".internal", ".home.arpa"];
 
+export type UrlValidationReasonCode =
+  | "INVALID_FORMAT"
+  | "INVALID_PROTOCOL"
+  | "EMBEDDED_CREDENTIALS"
+  | "INVALID_HOSTNAME"
+  | "PRIVATE_IP"
+  | "PRIVATE_HOST"
+  | "DNS_RESOLVE_FAILED";
+
+export type UrlValidationResult =
+  | { ok: true; url: URL }
+  | { ok: false; reason: string; reasonCode: UrlValidationReasonCode };
+
 /**
  * 严格防 SSRF 基础校验：拒绝非 http/https、拒绝 URL 内嵌凭证、拒绝本机/内网域名、私有 IPv4/IPv6 与多播/保留地址
  */
-export function validatePublicUrl(rawUrl: string): { ok: true; url: URL } | { ok: false; reason: string } {
+export function validatePublicUrl(rawUrl: string): UrlValidationResult {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl.trim());
   } catch {
-    return { ok: false, reason: "Invalid URL format." };
+    return { ok: false, reason: "Invalid URL format.", reasonCode: "INVALID_FORMAT" };
   }
 
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return { ok: false, reason: "Only http:// and https:// URLs are allowed." };
+    return {
+      ok: false,
+      reason: "Only http:// and https:// URLs are allowed.",
+      reasonCode: "INVALID_PROTOCOL",
+    };
   }
 
   if (parsed.username || parsed.password) {
-    return { ok: false, reason: "URLs with embedded credentials are not allowed." };
+    return {
+      ok: false,
+      reason: "URLs with embedded credentials are not allowed.",
+      reasonCode: "EMBEDDED_CREDENTIALS",
+    };
   }
 
   const normalizedHost = parsed.hostname.toLowerCase().replace(/\.+$/, "");
   if (!normalizedHost) {
-    return { ok: false, reason: "Invalid hostname." };
+    return { ok: false, reason: "Invalid hostname.", reasonCode: "INVALID_HOSTNAME" };
   }
 
   const unbracketed = normalizedHost.replace(/^\[|\]$/g, "");
   if (net.isIP(unbracketed) !== 0) {
     if (isPrivateOrReservedIp(unbracketed)) {
-      return { ok: false, reason: "Private or reserved IP addresses are blocked." };
+      return {
+        ok: false,
+        reason: "Private or reserved IP addresses are blocked.",
+        reasonCode: "PRIVATE_IP",
+      };
     }
     return { ok: true, url: parsed };
   }
@@ -436,7 +518,11 @@ export function validatePublicUrl(rawUrl: string): { ok: true; url: URL } | { ok
     BLOCKED_HOSTNAME_SUFFIXES.some((suffix) => normalizedHost.endsWith(suffix)) ||
     !normalizedHost.includes(".")
   ) {
-    return { ok: false, reason: "Private or local network hostnames are blocked." };
+    return {
+      ok: false,
+      reason: "Private or local network hostnames are blocked.",
+      reasonCode: "PRIVATE_HOST",
+    };
   }
 
   return { ok: true, url: parsed };
@@ -445,9 +531,7 @@ export function validatePublicUrl(rawUrl: string): { ok: true; url: URL } | { ok
 /**
  * 在静态校验基础上执行 DNS 解析检查，防止通过域名解析到内网 IP 绕过 SSRF 防护
  */
-export async function validatePublicUrlWithDns(
-  rawUrl: string
-): Promise<{ ok: true; url: URL } | { ok: false; reason: string }> {
+export async function validatePublicUrlWithDns(rawUrl: string): Promise<UrlValidationResult> {
   const baseCheck = validatePublicUrl(rawUrl);
   if (!baseCheck.ok) {
     return baseCheck;
@@ -468,18 +552,30 @@ export async function validatePublicUrlWithDns(
     ]);
 
     if (!records || records.length === 0) {
-      return { ok: false, reason: "Could not resolve target hostname." };
+      return {
+        ok: false,
+        reason: "Could not resolve target hostname.",
+        reasonCode: "DNS_RESOLVE_FAILED",
+      };
     }
 
     for (const record of records) {
       if (isPrivateOrReservedIp(record.address)) {
-        return { ok: false, reason: "Target hostname resolves to a private or reserved IP." };
+        return {
+          ok: false,
+          reason: "Target hostname resolves to a private or reserved IP.",
+          reasonCode: "PRIVATE_IP",
+        };
       }
     }
 
     return baseCheck;
   } catch {
-    return { ok: false, reason: "Failed to resolve target hostname." };
+    return {
+      ok: false,
+      reason: "Failed to resolve target hostname.",
+      reasonCode: "DNS_RESOLVE_FAILED",
+    };
   } finally {
     if (timer) clearTimeout(timer);
   }

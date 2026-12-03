@@ -14,9 +14,15 @@ interface AdSlotProps {
   locale: Locale;
   slotId?: string;
   className?: string;
+  minHeightClass?: string;
 }
 
-export function AdSlot({ locale, slotId, className = "" }: AdSlotProps) {
+export function AdSlot({
+  locale,
+  slotId,
+  className = "",
+  minHeightClass = "min-h-[100px] sm:min-h-[120px]",
+}: AdSlotProps) {
   const pathname = usePathname();
   const insRef = useRef<HTMLModElement>(null);
   const clientId = process.env.NEXT_PUBLIC_ADSENSE_CLIENT_ID;
@@ -53,16 +59,27 @@ export function AdSlot({ locale, slotId, className = "" }: AdSlotProps) {
   }
 
   return (
-    <div key={`${pathname}-${resolvedSlot}`} className={`overflow-hidden rounded-xl bg-white ${className}`}>
-      <ins
-        ref={insRef}
-        className="adsbygoogle block"
-        style={{ display: "block" }}
-        data-ad-client={clientId}
-        data-ad-slot={resolvedSlot}
-        data-ad-format="auto"
-        data-full-width-responsive="true"
-      />
-    </div>
+    <aside
+      aria-label={UI_DICT[locale].adLabel}
+      className={`overflow-hidden rounded-xl border border-slate-100 bg-white ${className}`}
+    >
+      <p className="border-b border-slate-100 bg-slate-50/70 px-3 py-1 text-center text-[11px] font-medium tracking-wide text-slate-400">
+        {UI_DICT[locale].adLabel}
+      </p>
+      <div
+        key={`${pathname}-${resolvedSlot}`}
+        className={`flex items-center justify-center ${minHeightClass}`}
+      >
+        <ins
+          ref={insRef}
+          className="adsbygoogle block w-full"
+          style={{ display: "block" }}
+          data-ad-client={clientId}
+          data-ad-slot={resolvedSlot}
+          data-ad-format="auto"
+          data-full-width-responsive="true"
+        />
+      </div>
+    </aside>
   );
 }

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { AlertCircle, Download, Loader2, Server } from "lucide-react";
-import { formatDailyQuotaNote, Locale, UI_DICT } from "@/lib/i18n";
+import { formatApiError, formatDailyQuotaNote, Locale, UI_DICT } from "@/lib/i18n";
 import { downloadBlob } from "@/lib/download";
 import { StatusBanner } from "@/components/StatusBanner";
 
@@ -76,9 +76,24 @@ export function HtmlToPdfTool({ locale }: { locale: Locale }) {
       });
 
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
+        if (res.status === 413) {
+          setError(formatApiError(locale, "PAYLOAD_TOO_LARGE", { maxOfficeMb: 2, status: 413 }));
+          return;
+        }
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          message?: string;
+          limit?: number;
+          reasonCode?: string;
+        };
         setError(
-          data.message || (isZh ? "渲染失败，请检查输入内容。" : "Render failed. Check your input.")
+          formatApiError(locale, data.error, {
+            dailyLimit: typeof data.limit === "number" ? data.limit : dailyLimit,
+            maxOfficeMb: 2,
+            reasonCode: data.reasonCode,
+            status: res.status,
+            fallbackMessage: data.message,
+          })
         );
         return;
       }
