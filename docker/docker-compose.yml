@@ -1,0 +1,49 @@
+# Gotenberg v9 生产级安全部署配置
+# 启动命令: export GOTENBERG_BASIC_AUTH_PASSWORD=你的强密码 && docker compose up -d
+# 注意：切勿将 3000 端口直接暴露给公网，仅通过内网或反向代理（带 Basic Auth）供 Next.js 后端调用
+
+services:
+  gotenberg:
+    image: gotenberg/gotenberg:9
+    container_name: swiftpdf-gotenberg
+    restart: unless-stopped
+    ports:
+      # 默认仅绑定本机回环地址，防止公网裸奔被白嫖；若跨机调用请配防火墙白名单 + HTTPS 反向代理
+      - "127.0.0.1:3000:3000"
+    environment:
+      # 防止 Go 运行时 + Chromium + LibreOffice 内存叠加触发容器 OOM（推荐 2C4G VPS）
+      - GOMEMLIMIT=512MiB
+      # 预启动浏览器与 LibreOffice，降低首次请求冷启动延迟
+      - CHROMIUM_AUTO_START=true
+      - LIBREOFFICE_AUTO_START=true
+      # 生产鉴权（与 .env 中保持一致，必须显式提供强密码）
+      - API_ENABLE_BASIC_AUTH=true
+      - GOTENBERG_API_BASIC_AUTH_USERNAME=${GOTENBERG_BASIC_AUTH_USER:-swiftpdf}
+      - GOTENBERG_API_BASIC_AUTH_PASSWORD=${GOTENBERG_BASIC_AUTH_PASSWORD:?Please set GOTENBERG_BASIC_AUTH_PASSWORD}
+      # 请求体与超时保护
+      - API_BODY_LIMIT=25MB
+      - API_TIMEOUT=45s
+      # 严格防 SSRF：禁止访问内网 IP 与云厂商元数据接口
+      - CHROMIUM_DENY_PRIVATE_IPS=true
+      - LIBREOFFICE_DENY_PRIVATE_IPS=true
+      - PDF_DENY_PRIVATE_IPS=true
+      - WEBHOOK_DENY_PRIVATE_IPS=true
+      - API_DOWNLOAD_FROM_DENY_PRIVATE_IPS=true
+      # 并发与防内存泄漏保护
+      - CHROMIUM_MAX_CONCURRENCY=4
+      - CHROMIUM_MAX_QUEUE_SIZE=20
+      - CHROMIUM_RESTART_AFTER=100
+      - CHROMIUM_MAX_MEMORY=1200MB
+      - LIBREOFFICE_MAX_QUEUE_SIZE=10
+      - LIBREOFFICE_RESTART_AFTER=10
+      - LIBREOFFICE_MAX_MEMORY=800MB
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 3G
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
